@@ -1,0 +1,1458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Browser Internals — Deep Dive</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+
+  :root {
+    --bg: #06060c;
+    --surface: #0c0c18;
+    --surface2: #111124;
+    --border: #1a1a35;
+    --text: #c4c4d8;
+    --text-muted: #6e6e8a;
+    --heading: #e8e8ff;
+    --accent: #6c5ce7;
+    --accent2: #a29bfe;
+    --green: #00cec9;
+    --orange: #fdcb6e;
+    --red: #ff6b6b;
+    --cyan: #81ecec;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Space Grotesk', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.75;
+    font-size: 15px;
+  }
+
+  .hero {
+    border-bottom: 1px solid var(--border);
+    padding: 60px 40px 40px;
+    background: linear-gradient(160deg, #0d0d1f 0%, #06060c 60%);
+    position: relative;
+    overflow: hidden;
+  }
+  .hero::before {
+    content: '';
+    position: absolute;
+    top: -100px; right: -100px;
+    width: 400px; height: 400px;
+    background: radial-gradient(circle, rgba(108,92,231,0.08), transparent 70%);
+    pointer-events: none;
+  }
+  .hero h1 {
+    font-size: 11px;
+    letter-spacing: 5px;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 600;
+    margin-bottom: 12px;
+  }
+  .hero h2 {
+    font-size: 32px;
+    color: var(--heading);
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  .hero p {
+    color: var(--text-muted);
+    margin-top: 12px;
+    max-width: 600px;
+    font-size: 14px;
+  }
+
+  nav {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(6,6,12,0.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 0 40px;
+    display: flex;
+    gap: 0;
+    overflow-x: auto;
+  }
+  nav a {
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 12px;
+    letter-spacing: 1px;
+    padding: 14px 18px;
+    border-bottom: 2px solid transparent;
+    white-space: nowrap;
+    transition: all 0.2s;
+    font-weight: 500;
+  }
+  nav a:hover { color: var(--heading); }
+  nav a.active { color: var(--accent2); border-bottom-color: var(--accent); }
+
+  main { max-width: 920px; margin: 0 auto; padding: 40px 24px 120px; }
+
+  .section { margin-bottom: 64px; scroll-margin-top: 60px; }
+  .section-num {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 3px;
+    margin-bottom: 8px;
+  }
+  .section > h2 {
+    font-size: 24px;
+    color: var(--heading);
+    margin-bottom: 24px;
+    font-weight: 700;
+  }
+
+  .block {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 16px;
+    overflow: hidden;
+  }
+  .block-header {
+    padding: 16px 20px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    user-select: none;
+    transition: background 0.15s;
+  }
+  .block-header:hover { background: var(--surface2); }
+  .block-header .arrow {
+    color: var(--accent);
+    font-size: 10px;
+    transition: transform 0.2s;
+    flex-shrink: 0;
+  }
+  .block.open .arrow { transform: rotate(90deg); }
+  .block-header h3 {
+    font-size: 14px;
+    color: var(--heading);
+    font-weight: 600;
+  }
+  .block-body {
+    display: none;
+    padding: 0 20px 20px 44px;
+  }
+  .block.open .block-body { display: block; }
+
+  pre {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12.5px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text);
+  }
+  pre .kw { color: var(--accent2); }
+  pre .cm { color: var(--text-muted); font-style: italic; }
+  pre .str { color: var(--green); }
+  pre .num { color: var(--orange); }
+  pre .fn { color: var(--cyan); }
+
+  .highlight-box {
+    background: rgba(108,92,231,0.06);
+    border-left: 3px solid var(--accent);
+    padding: 14px 18px;
+    border-radius: 0 6px 6px 0;
+    margin: 16px 0;
+    font-size: 13px;
+    color: var(--accent2);
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    margin: 16px 0;
+  }
+  table {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    border-collapse: collapse;
+    width: 100%;
+  }
+  th, td {
+    padding: 8px 14px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  th { color: var(--accent2); font-weight: 600; }
+  td { color: var(--text); }
+
+  .pipeline {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin: 24px 0;
+    padding: 20px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    align-items: center;
+  }
+  .pipeline-step {
+    padding: 6px 14px;
+    font-size: 10px;
+    letter-spacing: 1px;
+    border-radius: 4px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pipeline-arrow { color: var(--text-muted); font-size: 14px; }
+  .ps1 { background: rgba(108,92,231,0.15); color: var(--accent2); }
+  .ps2 { background: rgba(0,206,201,0.12); color: var(--green); }
+  .ps3 { background: rgba(253,203,110,0.12); color: var(--orange); }
+  .ps4 { background: rgba(255,107,107,0.1); color: var(--red); }
+
+  footer {
+    text-align: center;
+    padding: 40px;
+    color: var(--text-muted);
+    font-size: 11px;
+    letter-spacing: 2px;
+    border-top: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <h1>Technical Reference</h1>
+  <h2>Browser Internals — Full Deep Dive</h2>
+  <p>From DNS resolution to GPU compositing. Every mechanism explained with data structures, time complexities, and worked examples.</p>
+</div>
+
+<nav id="nav">
+  <a href="#dns" class="active">DNS</a>
+  <a href="#tcp-tls">TCP + TLS</a>
+  <a href="#http">HTTP</a>
+  <a href="#parsing">HTML PARSER</a>
+  <a href="#render">RENDER PIPELINE</a>
+  <a href="#js">JS EXECUTION</a>
+</nav>
+
+<main>
+
+<!-- ============ DNS ============ -->
+<section class="section" id="dns">
+<div class="section-num">SECTION 01</div>
+<h2>DNS Resolution — Storage & Search Internals</h2>
+
+<div class="pipeline">
+  <span class="pipeline-step ps1">Browser Cache</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps1">OS Cache</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps2">Router Cache</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps2">ISP Resolver</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps3">Root NS</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps3">TLD NS</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps4">Auth NS</span>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>What Problem DNS Solves</h3>
+  </div>
+  <div class="block-body"><pre>
+Humans remember names (google.com), machines use numbers (142.250.80.46).
+DNS is the phone book that maps one to the other.
+
+Without DNS, you'd type IP addresses into every URL bar.
+Every link would be: http://142.250.80.46/search?q=hello
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>① Browser DNS Cache — Hash Map, O(1)</h3>
+  </div>
+  <div class="block-body"><pre>
+<span class="cm">// Internal structure — a hash map (dictionary)</span>
+<span class="kw">cache</span> = {
+  <span class="str">"your-app.com"</span>:     { ip: <span class="str">"203.0.113.50"</span>, ttl: <span class="num">300</span>, cachedAt: <span class="num">1690000000</span> },
+  <span class="str">"cdn.your-app.com"</span>:  { ip: <span class="str">"203.0.113.51"</span>, ttl: <span class="num">600</span>, cachedAt: <span class="num">1690000100</span> }
+}
+
+<span class="cm">How lookup works:</span>
+1. Hash the hostname string:  <span class="fn">hash("your-app.com")</span> → bucket index <span class="num">42</span>
+2. Jump directly to bucket 42 → <span class="kw">O(1)</span> average
+3. Compare full string (handles collisions)
+
+<span class="cm">Eviction policy:</span>
+  - TTL-based: entry expires when (<span class="fn">now()</span> - cachedAt) > ttl
+  - LRU (Least Recently Used) when cache is full (~1000 entries in Chrome)
+  - Inspect in Chrome: chrome://net-internals/#dns
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>② OS DNS Cache — Hash Map, O(1)</h3>
+  </div>
+  <div class="block-body"><pre>
+Browser calls system API: <span class="fn">getaddrinfo</span>("your-app.com") on Linux
+                          <span class="fn">DnsQuery</span>() on Windows
+
+The OS maintains its own hash map, process-wide.
+
+<span class="cm">Linux (systemd-resolved):</span>
+  - Runs as a system daemon
+  - View stats: <span class="kw">resolvectl statistics</span>
+  - Cache typically holds thousands of entries
+
+<span class="cm">Windows (DNS Client Service):</span>
+  - View cache: <span class="kw">ipconfig /displaydns</span>
+  - Flush: <span class="kw">ipconfig /flushdns</span>
+
+<span class="cm">On MISS:</span>
+  OS reads /etc/resolv.conf → finds upstream resolver IP (e.g., 8.8.8.8)
+  Sends UDP packet on port 53 to that resolver
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>③ Router Cache — Small Hash Table, O(1)</h3>
+  </div>
+  <div class="block-body"><pre>
+Home routers typically run <span class="kw">dnsmasq</span> or similar lightweight DNS forwarder.
+
+<span class="cm">Storage:</span> Small hash table in firmware RAM
+<span class="cm">Capacity:</span> 100–1000 entries
+<span class="cm">Lookup:</span> O(1) but +1ms network hop (LAN latency)
+
+On MISS → forwards query to ISP resolver
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>④ ISP Recursive Resolver — The Heavy Lifter</h3>
+  </div>
+  <div class="block-body"><pre>
+ISPs like Google (8.8.8.8) or Cloudflare (1.1.1.1) maintain massive caches.
+
+<span class="cm">On CACHE HIT:</span> O(1) from distributed hash map → return immediately
+
+<span class="cm">On CACHE MISS — recursive walk begins:</span>
+
+  Your machine                ISP Resolver             Root (.    )
+       │                           │                       │
+       │── query: your-app.com ──▶│                       │
+       │                           │── "who has .com?" ──▶│
+       │                           │◀── TLD IP ──────────│
+       │                           │                       
+       │                           │            TLD (.com)
+       │                           │── "who has            │
+       │                           │   your-app.com?" ───▶│
+       │                           │◀── Auth NS IP ──────│
+       │                           │
+       │                           │        Authoritative NS
+       │                           │── "resolve             │
+       │                           │   your-app.com" ─────▶│
+       │                           │◀── <span class="num">203.0.113.50</span> ────│
+       │                           │
+       │◀── <span class="num">203.0.113.50</span> ────────│
+
+Each hop is a network round-trip (~10-50ms).
+Worst case: 3-4 hops = <span class="num">100-200ms</span>
+
+The resolver caches EVERY intermediate answer too.
+So ".com TLD server" is almost always cached → saves a hop.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>⑤ Authoritative NS — Zone Files, B-tree/Hash</h3>
+  </div>
+  <div class="block-body"><pre>
+The authoritative nameserver is the <span class="kw">source of truth</span> for a domain.
+
+<span class="cm">Storage: Zone files, indexed as B-tree or hash</span>
+
+Resource Record format:
+  your-app.com.    <span class="num">300</span>    IN    A    <span class="num">203.0.113.50</span>
+  ─────────────    ───    ──    ─    ────────────
+  Name             TTL    Class Type  Value
+
+<span class="cm">Lookup complexity:</span>
+  B-tree indexed: <span class="kw">O(log n)</span>
+  Hash indexed:   <span class="kw">O(1)</span>
+</pre>
+
+<div class="highlight-box">
+  DNS is so fast because 95%+ of lookups hit one of the first three caches. The full recursive walk only happens for domains nobody nearby has visited recently.
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Layer</th><th>Data Structure</th><th>Lookup Time</th><th>Network Latency</th></tr>
+  <tr><td>Browser Cache</td><td>Hash Map</td><td>O(1)</td><td>~0.001ms</td></tr>
+  <tr><td>OS Cache</td><td>Hash Map</td><td>O(1)</td><td>~0.01ms</td></tr>
+  <tr><td>Router Cache</td><td>Hash Map</td><td>O(1)</td><td>~1ms</td></tr>
+  <tr><td>ISP Resolver (hit)</td><td>Hash Map</td><td>O(1)</td><td>~5-20ms</td></tr>
+  <tr><td>ISP Resolver (miss)</td><td>Recursive walk</td><td>O(1) per hop</td><td>~50-200ms</td></tr>
+  <tr><td>Authoritative NS</td><td>B-tree / Hash</td><td>O(log n) / O(1)</td><td>~10-50ms</td></tr>
+</table>
+</div>
+</div>
+</div>
+
+</section>
+
+<!-- ============ TCP + TLS ============ -->
+<section class="section" id="tcp-tls">
+<div class="section-num">SECTION 02</div>
+<h2>TCP + TLS — How Communication Trust Is Built</h2>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>The Problem: Unreliable Networks</h3>
+  </div>
+  <div class="block-body"><pre>
+The internet is a <span class="kw">packet-switched network</span>. 
+Data is split into small packets that travel independently 
+through different routes.
+
+Packets can:
+  ✗ Arrive out of order
+  ✗ Get duplicated
+  ✗ Be lost entirely
+  ✗ Arrive corrupted
+
+TCP solves this by providing <span class="kw">reliable, ordered, error-checked delivery</span>
+over an unreliable network.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>TCP Three-Way Handshake — Step by Step</h3>
+  </div>
+  <div class="block-body"><pre>
+Two machines must formally agree to talk. Each picks a random
+<span class="kw">Initial Sequence Number (ISN)</span> to identify their byte stream.
+
+<span class="cm">Step 1 — SYN (Client → Server):</span>
+  Client picks ISN = <span class="num">1000</span>
+  Sends: <span class="kw">SYN</span>, Seq=<span class="num">1000</span>
+  "I want to talk. I'll number my bytes starting from 1000."
+
+<span class="cm">Step 2 — SYN-ACK (Server → Client):</span>
+  Server picks ISN = <span class="num">5000</span>
+  Sends: <span class="kw">SYN-ACK</span>, Seq=<span class="num">5000</span>, Ack=<span class="num">1001</span>
+  "Agreed. I'll start from 5000. I expect your next byte at 1001."
+
+<span class="cm">Step 3 — ACK (Client → Server):</span>
+  Sends: <span class="kw">ACK</span>, Seq=<span class="num">1001</span>, Ack=<span class="num">5001</span>
+  "Got it. I expect your next byte at 5001."
+
+  Client                                    Server
+    │                                         │
+    │──── <span class="kw">SYN</span> (Seq=<span class="num">1000</span>) ─────────────────▶│
+    │                                         │
+    │◀─── <span class="kw">SYN-ACK</span> (Seq=<span class="num">5000</span>, Ack=<span class="num">1001</span>) ────│
+    │                                         │
+    │──── <span class="kw">ACK</span> (Seq=<span class="num">1001</span>, Ack=<span class="num">5001</span>) ────────▶│
+    │                                         │
+    │═══════ CONNECTION OPEN ═════════════════│
+
+Total cost: <span class="num">1.5 round-trips</span> before any data flows.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Why Three Steps? Why Not Two?</h3>
+  </div>
+  <div class="block-body"><pre>
+Two-way handshake has a critical flaw: <span class="kw">ghost connections</span>.
+
+<span class="cm">Scenario without the third step:</span>
+  1. Client sends SYN, but it gets <span class="kw">delayed</span> in the network.
+  2. Client gives up, sends a NEW SYN.
+  3. Server gets the NEW SYN, connection works fine.
+  4. Later, the OLD delayed SYN finally arrives at the server.
+  5. Server thinks it's a fresh request → allocates memory,
+     opens a ghost connection that nobody will use.
+
+The third step (ACK) lets the client confirm:
+<span class="str">"Yes, this is a CURRENT request, not a stale one."</span>
+
+The server won't allocate resources until it gets this confirmation.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>TCP Reliability Mechanisms</h3>
+  </div>
+  <div class="block-body"><pre>
+Once connected, TCP guarantees delivery using five mechanisms:
+
+<span class="kw">1. Sequence Numbers</span>
+   Every byte gets a number. If packets arrive out of order
+   (packet 3 before packet 2), the receiver re-orders them.
+
+<span class="kw">2. Acknowledgments (ACK)</span>
+   Receiver says: "I got everything up to byte <span class="num">5001</span>."
+   If sender doesn't hear ACK within a timeout → <span class="fn">retransmit</span>.
+
+<span class="kw">3. Checksums</span>
+   Each TCP segment has a checksum computed over the header + data.
+   Receiver computes its own checksum. Mismatch? → silently drop.
+   The missing ACK triggers retransmission.
+
+<span class="kw">4. Flow Control (Sliding Window)</span>
+   Receiver advertises: "I have <span class="num">64KB</span> of buffer space."
+   Sender won't send more than the window size at once.
+   Prevents a fast sender from overwhelming a slow receiver.
+
+<span class="kw">5. Congestion Control (Slow Start + AIMD)</span>
+   Sender starts with a small congestion window (cwnd = ~10 segments).
+   Doubles each RTT until packet loss occurs (exponential growth).
+   After loss → halves the window (Additive Increase, Multiplicative Decrease).
+   Prevents flooding the network.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>The Trust Problem TLS Solves</h3>
+  </div>
+  <div class="block-body"><pre>
+TCP gives reliability. But it sends data <span class="kw">in the clear</span>.
+
+Without TLS, anyone on the network path can:
+  ✗ <span class="kw">READ</span> your data (passwords, the csrf token "abc123xyz")
+  ✗ <span class="kw">MODIFY</span> data in transit (inject malicious JavaScript)
+  ✗ <span class="kw">IMPERSONATE</span> the server (fake login page)
+
+<span class="cm">Where attackers sit:</span>
+  Coffee shop WiFi (ARP spoofing)
+  Compromised router
+  ISP-level interception
+  Government surveillance
+
+TLS adds three guarantees:
+  <span class="str">✓ Confidentiality</span>  — encryption (can't read)
+  <span class="str">✓ Integrity</span>        — tamper detection (can't modify)
+  <span class="str">✓ Authentication</span>   — identity proof (can't impersonate)
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>TLS 1.3 Handshake — Full Detail</h3>
+  </div>
+  <div class="block-body"><pre>
+<span class="cm">STEP 1 — ClientHello (Client → Server):</span>
+  Client sends:
+  • Supported cipher suites (e.g., <span class="str">TLS_AES_256_GCM_SHA384</span>)
+  • Client random (<span class="num">32 bytes</span> of cryptographic randomness)
+  • <span class="kw">Key Share</span>: Client generates ephemeral key pair (X25519),
+    sends the PUBLIC key
+  • SNI: <span class="str">"I want to talk to your-app.com"</span>
+    (one IP can host multiple domains via virtual hosting)
+
+<span class="cm">STEP 2 — ServerHello + Encrypted Extensions (Server → Client):</span>
+  Server sends:
+  • Chosen cipher suite
+  • Server random (<span class="num">32 bytes</span>)
+  • Server's ephemeral PUBLIC key
+  • Certificate (server's identity, signed by a CA)
+  • CertificateVerify (digital signature proving server owns the cert)
+  • Finished (MAC of entire handshake transcript)
+
+<span class="cm">AT THIS POINT — Diffie-Hellman Key Exchange:</span>
+  
+  Client computes:  <span class="fn">DH</span>(client_private, server_public)  → <span class="kw">shared_secret</span>
+  Server computes:  <span class="fn">DH</span>(server_private, client_public)  → <span class="kw">SAME shared_secret</span>
+
+  An eavesdropper who captured BOTH public keys 
+  <span class="kw">CANNOT compute the shared secret</span>.
+  
+  Why? Elliptic Curve Discrete Logarithm Problem:
+    Given points P and Q = kP on an elliptic curve,
+    finding k is computationally infeasible (~2^128 operations for X25519).
+
+<span class="cm">STEP 3 — Client Finished:</span>
+  Client verifies the certificate chain:
+    server cert → signed by intermediate CA → signed by root CA
+    Root CA is in the OS trust store (~150 pre-installed roots)
+  
+  If chain is valid → sends Finished message.
+  
+  <span class="str">ENCRYPTED CHANNEL IS NOW OPEN.</span> Total: <span class="num">1 round-trip</span> (TLS 1.3).
+
+  Client                                Server
+    │                                     │
+    │──── ClientHello ───────────────────▶│
+    │     (key share, ciphers, SNI)       │
+    │                                     │
+    │◀─── ServerHello + Cert +            │
+    │     Key Share + Finished ──────────│   ← <span class="num">1 RTT</span>
+    │                                     │
+    │──── Finished ──────────────────────▶│
+    │                                     │
+    │◀═══ <span class="str">ENCRYPTED APPLICATION DATA</span> ══▶│
+</pre>
+
+<div class="highlight-box">
+  Perfect Forward Secrecy: Every connection uses NEW ephemeral key pairs. Even if an attacker records all traffic AND later steals the server's long-term private key, they CANNOT decrypt past sessions. The ephemeral keys were already destroyed.
+</div>
+</div>
+</div>
+
+</section>
+
+<!-- ============ HTTP ============ -->
+<section class="section" id="http">
+<div class="section-num">SECTION 03</div>
+<h2>HTTP — How Requests Work & Why They Exist</h2>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>What If HTTP Didn't Exist?</h3>
+  </div>
+  <div class="block-body"><pre>
+Before HTTP (invented 1989 by Tim Berners-Lee), accessing remote content meant:
+
+<span class="kw">FTP</span>   — Transfer whole files. No concept of "pages" or links.
+         You must know the exact filename. No inline images.
+
+<span class="kw">Gopher</span> — Menu-based navigation. Pure text hierarchy. 
+         No formatting, no images, no bidirectional links.
+
+<span class="kw">Telnet</span> — Raw terminal access. You type server-specific commands.
+         No standardized format. Every server is different.
+
+<span class="kw">Custom</span> — Every application invents its own wire format.
+         Email uses SMTP. News uses NNTP. Files use FTP.
+         None of them link to each other.
+
+<span class="cm">Problems without HTTP:</span>
+  1. No universal linking — can't click a reference in doc A to jump to doc B
+  2. No content negotiation — server can't send HTML to browsers, JSON to APIs
+  3. No stateless scalability — persistent connections limit server capacity
+  4. No caching semantics — no standard way to say "this hasn't changed"
+  5. No uniform interface — every protocol has different verbs/commands
+
+HTTP unified all of this: one simple, stateless, text-based protocol
+for accessing any resource on the internet.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>How an HTTP Request Is Constructed — Byte by Byte</h3>
+  </div>
+  <div class="block-body"><pre>
+When your [서명요청] button is clicked, the browser builds this request:
+
+<span class="kw">POST</span> /your-app/api/safety-inspection/sign <span class="str">HTTP/1.1</span>\r\n
+<span class="fn">Host</span>: your-app.com\r\n
+<span class="fn">Content-Type</span>: application/json\r\n
+<span class="fn">X-CSRF-TOKEN</span>: abc123xyz\r\n
+<span class="fn">Cookie</span>: JSESSIONID=sess_abc; lang=ko\r\n
+<span class="fn">Accept</span>: application/json\r\n
+<span class="fn">Content-Length</span>: 42\r\n
+\r\n
+{"inspectorId":<span class="num">2261</span>,"workPermitId":<span class="num">10</span>}
+
+<span class="cm">Line-by-line breakdown:</span>
+
+<span class="kw">Line 1 — Request Line:</span>
+  POST            → Method (what action to take)
+  /your-app/...   → Path (contextPath + endpoint)
+  HTTP/1.1        → Protocol version
+
+<span class="kw">Lines 2-7 — Headers (key: value metadata):</span>
+  Host            → Virtual host (required since HTTP/1.1, enables shared IPs)
+  Content-Type    → Format of the BODY (JSON here)
+  X-CSRF-TOKEN    → From window.csrf.token (prevents cross-site request forgery)
+  Cookie          → Session identifier (server maps this to your login state)
+  Accept          → Format you WANT back
+  Content-Length   → Body size in bytes (so server knows when body ends)
+
+<span class="kw">Blank line (\r\n\r\n):</span>
+  Separates headers from body. This is how the parser knows headers are done.
+
+<span class="kw">Body:</span>
+  The actual data payload. JSON serialized from the inspector object
+  that was in window.wpSafetyInspection.inspectorList[0].
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>How Request Bytes Travel Through Network Layers</h3>
+  </div>
+  <div class="block-body"><pre>
+The HTTP text gets wrapped in layers, like an envelope inside an envelope:
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │ <span class="kw">HTTP</span>: POST /your-app/api/sign HTTP/1.1...                  │  ← Layer 7
+  ├─────────────────────────────────────────────────────────────┤
+  │ <span class="kw">TLS</span>:  [encrypted ciphertext of HTTP above]                │  ← Layer 6
+  ├─────────────────────────────────────────────────────────────┤
+  │ <span class="kw">TCP</span>:  SrcPort:<span class="num">52431</span>  DstPort:<span class="num">443</span>  Seq:<span class="num">1001</span>  Window:<span class="num">65535</span>  │  ← Layer 4
+  ├─────────────────────────────────────────────────────────────┤
+  │ <span class="kw">IP</span>:   Src:<span class="num">192.168.1.5</span>   Dst:<span class="num">203.0.113.50</span>   TTL:<span class="num">64</span>       │  ← Layer 3
+  ├─────────────────────────────────────────────────────────────┤
+  │ <span class="kw">Ethernet</span>: SrcMAC → RouterMAC   EtherType:<span class="num">0x0800</span>           │  ← Layer 2
+  └─────────────────────────────────────────────────────────────┘
+  
+  Sent as electrical signals (Ethernet) or radio waves (WiFi)   ← Layer 1
+
+<span class="cm">Each router along the way:</span>
+  1. Strips the Ethernet frame (Layer 2)
+  2. Reads the IP header → determines next hop
+  3. Wraps in a NEW Ethernet frame with the next router's MAC
+  4. Forwards
+
+The TLS, TCP, and HTTP layers are <span class="kw">never touched by intermediate routers</span>.
+Only the destination server unwraps all layers.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>HTTP/2 and HTTP/3 — Modern Improvements</h3>
+  </div>
+  <div class="block-body"><pre>
+<span class="kw">HTTP/1.1 Problem: Head-of-Line Blocking</span>
+  One slow response blocks all others on the same TCP connection.
+  Browsers work around this by opening 6 parallel connections,
+  but that wastes resources.
+
+<span class="kw">HTTP/2 (2015):</span>
+  • Binary framing (not text) → faster parsing
+  • Multiplexing: multiple streams over ONE TCP connection
+  • HPACK header compression (headers are repetitive, ~90% reduction)
+  • Server Push: server sends resources before browser requests them
+  
+  Still has TCP head-of-line blocking: one lost TCP packet 
+  blocks ALL HTTP/2 streams.
+
+<span class="kw">HTTP/3 (2022):</span>
+  • Replaces TCP with QUIC (built on UDP)
+  • Each stream independent — one lost packet only blocks its stream
+  • <span class="num">0-RTT</span> connection resumption (cached keys from previous visit)
+  • Built-in encryption (no separate TLS handshake)
+  • Faster on lossy networks (mobile, WiFi)
+</pre></div>
+</div>
+
+</section>
+
+<!-- ============ HTML PARSER ============ -->
+<section class="section" id="parsing">
+<div class="section-num">SECTION 04</div>
+<h2>HTML Parser — From Raw Bytes to DOM Tree</h2>
+
+<div class="pipeline">
+  <span class="pipeline-step ps1">Raw Bytes</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps2">Characters</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps3">Tokens</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps4">DOM Tree</span>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Who Does the Parsing?</h3>
+  </div>
+  <div class="block-body"><pre>
+The browser's <span class="kw">rendering engine</span> (written in C++) does the parsing:
+
+  Chrome / Edge  → <span class="str">Blink</span> (forked from WebKit in 2013)
+  Firefox        → <span class="str">Gecko</span>
+  Safari         → <span class="str">WebKit</span>
+
+The parser implements the <span class="kw">HTML5 parsing specification</span>:
+  - A state machine with ~80 states
+  - Defined by WHATWG (Web Hypertext Application Technology Working Group)
+  - Spec URL: html.spec.whatwg.org/multipage/parsing.html
+  - ~120 pages of detailed algorithms for every edge case
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Phase 1: Bytes → Characters (UTF-8 Decoding Example)</h3>
+  </div>
+  <div class="block-body"><pre>
+Raw bytes arrive from the network. Browser must decode to text characters.
+
+<span class="cm">How encoding is determined (in priority order):</span>
+  1. HTTP header:  Content-Type: text/html; <span class="kw">charset=UTF-8</span>
+  2. BOM (Byte Order Mark): first 3 bytes <span class="num">EF BB BF</span> = UTF-8
+  3. Meta tag:     &lt;meta charset="UTF-8"&gt; (scanned in first 1024 bytes)
+  4. Fallback:     prescan/sniffing algorithm
+
+<span class="cm">═══ WORKED EXAMPLE: Decoding "서명요청" ═══</span>
+
+Raw bytes on the wire:
+  <span class="num">3C 68 31 3E</span> <span class="str">EC 84 9C EB AA 85 EC 9A 94 EC B2 AD</span> <span class="num">3C 2F 68 31 3E</span>
+
+Decoding step-by-step:
+
+  <span class="num">3C</span> → binary: 0<span class="kw">0111100</span>
+       Leading 0 → single byte (ASCII)
+       → '<span class="str">&lt;</span>'
+
+  <span class="num">68</span> → 0<span class="kw">1101000</span> → '<span class="str">h</span>' (ASCII)
+  <span class="num">31</span> → 0<span class="kw">0110001</span> → '<span class="str">1</span>' (ASCII)
+  <span class="num">3E</span> → 0<span class="kw">0111110</span> → '<span class="str">&gt;</span>' (ASCII)
+
+  <span class="num">EC 84 9C</span> → Korean character (3 bytes):
+       EC = <span class="kw">1110</span>1100  → leading 1110 signals 3-byte sequence
+       84 = <span class="kw">10</span>000100  → continuation byte (starts with 10)
+       9C = <span class="kw">10</span>011100  → continuation byte (starts with 10)
+       
+       Extract data bits: 1100 000100 011100
+       Binary: 1100000100011100 = <span class="num">U+C11C</span> = '<span class="str">서</span>'
+
+  <span class="num">EB AA 85</span> → EB=<span class="kw">1110</span>1011 AA=<span class="kw">10</span>101010 85=<span class="kw">10</span>000101
+       Data: 1011 101010 000101 = <span class="num">U+BA85</span> = '<span class="str">명</span>'
+
+  <span class="num">EC 9A 94</span> → <span class="num">U+C694</span> = '<span class="str">요</span>'
+  <span class="num">EC B2 AD</span> → <span class="num">U+CCAD</span> = '<span class="str">청</span>'
+
+  <span class="num">3C 2F 68 31 3E</span> → '<span class="str">&lt;/h1&gt;</span>' (all ASCII)
+
+<span class="cm">Result string: "&lt;h1&gt;서명요청&lt;/h1&gt;"</span>
+
+<span class="cm">UTF-8 width rules:</span>
+  <span class="kw">0</span>xxxxxxx                              → 1 byte (ASCII, U+0000–U+007F)
+  <span class="kw">110</span>xxxxx <span class="kw">10</span>xxxxxx                    → 2 bytes (U+0080–U+07FF)
+  <span class="kw">1110</span>xxxx <span class="kw">10</span>xxxxxx <span class="kw">10</span>xxxxxx           → 3 bytes (U+0800–U+FFFF, CJK)
+  <span class="kw">11110</span>xxx <span class="kw">10</span>xxxxxx <span class="kw">10</span>xxxxxx <span class="kw">10</span>xxxxxx → 4 bytes (U+10000+, emojis)
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Phase 2: Characters → Tokens (Tokenizer State Machine)</h3>
+  </div>
+  <div class="block-body"><pre>
+The tokenizer reads <span class="kw">one character at a time</span> and transitions between states,
+emitting tokens when a complete unit is recognized.
+
+<span class="cm">Input: &lt;div class="box"&gt;서명요청&lt;/div&gt;</span>
+
+  Char    State                     Action
+  ──────────────────────────────────────────────────────
+  '<span class="str">&lt;</span>'     <span class="kw">Data → Tag Open</span>            Start new tag
+  '<span class="str">d</span>'     <span class="kw">Tag Open → Tag Name</span>        Accumulate name: "d"
+  '<span class="str">i</span>'     <span class="kw">Tag Name</span>                   Accumulate: "di"
+  '<span class="str">v</span>'     <span class="kw">Tag Name</span>                   Accumulate: "div"
+  '<span class="str"> </span>'     <span class="kw">Tag Name → Before Attr</span>     Name complete = "div"
+  '<span class="str">c</span>'     <span class="kw">Before Attr → Attr Name</span>   Start attr: "c"
+  '<span class="str">l</span>'     <span class="kw">Attr Name</span>                  Accumulate: "cl"
+  ...     <span class="kw">Attr Name</span>                  → "class"
+  '<span class="str">=</span>'     <span class="kw">Attr Name → Before Value</span>   
+  '<span class="str">"</span>'     <span class="kw">Before Value → Attr Value</span>  Start quoted value
+  '<span class="str">b</span>'     <span class="kw">Attr Value (quoted)</span>        Accumulate: "b"
+  '<span class="str">o</span>'     <span class="kw">Attr Value</span>                 Accumulate: "bo"
+  '<span class="str">x</span>'     <span class="kw">Attr Value</span>                 Accumulate: "box"
+  '<span class="str">"</span>'     <span class="kw">Attr Value → Before Attr</span>   Value complete = "box"
+  '<span class="str">&gt;</span>'     <span class="kw">Before Attr → Data</span>         <span class="fn">EMIT: StartTag</span>
+                                       { name: "div", attrs: {class: "box"} }
+  '<span class="str">서</span>'    <span class="kw">Data</span>                       Accumulate text
+  '<span class="str">명</span>'    <span class="kw">Data</span>                       Accumulate: "서명"
+  '<span class="str">요</span>'    <span class="kw">Data</span>                       Accumulate: "서명요"
+  '<span class="str">청</span>'    <span class="kw">Data</span>                       Accumulate: "서명요청"
+  '<span class="str">&lt;</span>'     <span class="kw">Data → Tag Open</span>            <span class="fn">EMIT: Character</span>
+                                       { data: "서명요청" }
+  '<span class="str">/</span>'     <span class="kw">Tag Open → End Tag Open</span>    It's a closing tag
+  '<span class="str">d</span>'     <span class="kw">End Tag → Tag Name</span>         Accumulate: "d"
+  '<span class="str">i</span>'     <span class="kw">Tag Name</span>                   Accumulate: "di"
+  '<span class="str">v</span>'     <span class="kw">Tag Name</span>                   Accumulate: "div"
+  '<span class="str">&gt;</span>'     <span class="kw">Tag Name → Data</span>            <span class="fn">EMIT: EndTag</span>
+                                       { name: "div" }
+
+<span class="cm">Tokens produced:</span>
+  1. <span class="fn">StartTag</span>  { name: "div", attrs: { class: "box" } }
+  2. <span class="fn">Character</span> { data: "서명요청" }
+  3. <span class="fn">EndTag</span>    { name: "div" }
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>What Is the DOM?</h3>
+  </div>
+  <div class="block-body"><pre>
+<span class="kw">DOM = Document Object Model</span>
+
+It's a <span class="kw">tree of C++ objects in memory</span> that represents the document.
+JavaScript accesses these objects through bindings (V8 ↔ Blink bridge).
+
+<span class="cm">Each node is a C++ object on the heap:</span>
+
+<span class="kw">class</span> <span class="fn">Node</span> {
+    Node* parentNode;       <span class="cm">// pointer to parent</span>
+    Node* firstChild;       <span class="cm">// pointer to first child</span>
+    Node* lastChild;        <span class="cm">// pointer to last child</span>
+    Node* previousSibling;  <span class="cm">// pointer to left neighbor</span>
+    Node* nextSibling;      <span class="cm">// pointer to right neighbor</span>
+    NodeType nodeType;      <span class="cm">// ELEMENT, TEXT, COMMENT, etc.</span>
+};
+
+<span class="kw">class</span> <span class="fn">Element</span> : <span class="kw">public</span> Node {
+    AtomicString tagName;       <span class="cm">// "div", "table", "button"</span>
+    NamedNodeMap attributes;    <span class="cm">// hash map: attr name → value</span>
+    ComputedStyle* style;       <span class="cm">// pointer to resolved CSS</span>
+};
+
+<span class="kw">class</span> <span class="fn">Text</span> : <span class="kw">public</span> Node {
+    String data;    <span class="cm">// "서명요청"</span>
+};
+
+<span class="cm">Traversal complexity:</span>
+  parentNode:       <span class="kw">O(1)</span> — direct pointer
+  firstChild:       <span class="kw">O(1)</span> — direct pointer
+  nextSibling:      <span class="kw">O(1)</span> — direct pointer
+  querySelector:    <span class="kw">O(n)</span> — must walk the tree
+  getElementById:   <span class="kw">O(1)</span> — browser maintains a hash map of id → element
+  getElementsByClassName: <span class="kw">O(n)</span> — tree walk, filtered
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Phase 3: Tokens → DOM Tree (Tree Construction)</h3>
+  </div>
+  <div class="block-body"><pre>
+The tree constructor maintains a <span class="kw">"stack of open elements"</span>
+and builds the tree by pushing/popping as tokens arrive.
+
+<span class="cm">Your page's construction (simplified):</span>
+
+Token: <span class="fn">DOCTYPE</span> html
+  → Create DocumentType node, append to Document
+  
+Token: <span class="fn">StartTag</span> &lt;html&gt;
+  → Create HTMLHtmlElement, append to Document
+  → Push &lt;html&gt; onto stack
+  Stack: <span class="kw">[html]</span>
+
+Token: <span class="fn">StartTag</span> &lt;head&gt;
+  → Create HTMLHeadElement, append to &lt;html&gt;
+  → Push &lt;head&gt;
+  Stack: <span class="kw">[html, head]</span>
+
+Token: <span class="fn">StartTag</span> &lt;script&gt;
+  → Create HTMLScriptElement, append to &lt;head&gt;
+  → Push &lt;script&gt;
+  → Tokenizer switches to <span class="str">"script data" state</span> (raw text mode)
+  Stack: <span class="kw">[html, head, script]</span>
+
+Token: <span class="fn">Character</span> "wpSafetyInspection = {...}"
+  → Create Text node, append to &lt;script&gt;
+
+Token: <span class="fn">EndTag</span> &lt;/script&gt;
+  → Pop &lt;script&gt; from stack
+  → <span class="kw">⚠️ PARSER PAUSES</span>
+  → Script text is handed to V8 (JavaScript engine)
+  → V8 executes: <span class="str">window.wpSafetyInspection = {...}</span>
+  → Global variable now exists in memory
+  → <span class="kw">PARSER RESUMES</span>
+  Stack: <span class="kw">[html, head]</span>
+
+Token: <span class="fn">EndTag</span> &lt;/head&gt;
+  → Pop &lt;head&gt;
+  Stack: <span class="kw">[html]</span>
+
+Token: <span class="fn">StartTag</span> &lt;body&gt;
+  → Create HTMLBodyElement, append to &lt;html&gt;
+  → Push &lt;body&gt;
+  Stack: <span class="kw">[html, body]</span>
+
+Token: <span class="fn">StartTag</span> &lt;table&gt;
+  → Create HTMLTableElement, append to &lt;body&gt;
+  → Push &lt;table&gt;
+  Stack: <span class="kw">[html, body, table]</span>
+
+Token: <span class="fn">StartTag</span> &lt;button class="sign-req"&gt;
+  → Create HTMLButtonElement {class: "sign-req"}
+  ...append to &lt;td&gt;
+  
+Token: <span class="fn">Character</span> "서명요청"
+  → Create Text node {data: "서명요청"}, append to &lt;button&gt;
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Error Correction — The Parser Never Fails</h3>
+  </div>
+  <div class="block-body"><pre>
+Unlike XML (which throws errors), HTML parsing <span class="kw">NEVER fails</span>.
+The spec defines recovery for every possible error:
+
+<span class="cm">Example 1: Unclosed &lt;p&gt;</span>
+  Input:  &lt;p&gt;Hello&lt;p&gt;World
+  Output: &lt;p&gt;Hello&lt;/p&gt;&lt;p&gt;World&lt;/p&gt;
+  Rule: Second &lt;p&gt; auto-closes the first.
+
+<span class="cm">Example 2: Misnested formatting</span>
+  Input:  &lt;b&gt;&lt;i&gt;text&lt;/b&gt;&lt;/i&gt;
+  Output: &lt;b&gt;&lt;i&gt;text&lt;/i&gt;&lt;/b&gt;&lt;i&gt;&lt;/i&gt;
+  Rule: Adoption agency algorithm reconstructs the tree.
+
+<span class="cm">Example 3: Garbage inside &lt;table&gt;</span>
+  Input:  &lt;table&gt;&lt;div&gt;oops&lt;/div&gt;&lt;tr&gt;&lt;td&gt;data&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;
+  Output: &lt;div&gt;oops&lt;/div&gt;&lt;table&gt;&lt;tr&gt;&lt;td&gt;data&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;
+  Rule: "Foster parenting" — the &lt;div&gt; is moved BEFORE the table.
+
+<span class="cm">Example 4: Missing closing tags</span>
+  Input:  &lt;html&gt;&lt;body&gt;&lt;p&gt;Hello
+  Output: &lt;html&gt;&lt;body&gt;&lt;p&gt;Hello&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;
+  Rule: Auto-close at end of document.
+
+This extreme error tolerance is WHY browsers can render virtually
+any malformed HTML — and why "View Source" often looks messy but
+the page still works.
+</pre></div>
+</div>
+
+</section>
+
+<!-- ============ RENDER PIPELINE ============ -->
+<section class="section" id="render">
+<div class="section-num">SECTION 05</div>
+<h2>Rendering Pipeline — DOM to Pixels on Screen</h2>
+
+<div class="pipeline">
+  <span class="pipeline-step ps1">DOM + CSSOM</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps2">Render Tree</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps2">Layout</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps3">Paint</span>
+  <span class="pipeline-arrow">→</span>
+  <span class="pipeline-step ps4">Composite</span>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>CSSOM Construction (Parallel to DOM)</h3>
+  </div>
+  <div class="block-body"><pre>
+While the DOM is being built from HTML, the CSS engine builds 
+the <span class="kw">CSSOM (CSS Object Model)</span> in parallel.
+
+<span class="cm">Input CSS:</span>
+  button.sign-req { background: #2563eb; padding: 8px 16px; }
+
+<span class="cm">Step 1 — Tokenize:</span> Split into selector + declaration blocks
+<span class="cm">Step 2 — Parse into rule objects:</span>
+  CSSStyleRule {
+    selectorList: [<span class="str">"button.sign-req"</span>]
+    declarations: [
+      { property: <span class="str">"background"</span>, value: <span class="str">"#2563eb"</span> },
+      { property: <span class="str">"padding"</span>, value: <span class="str">"8px 16px"</span> }
+    ]
+  }
+
+<span class="cm">Step 3 — Specificity calculation (which rule wins on conflict):</span>
+  
+  Format: [inline, #id, .class/attr, element]
+  
+  style=""            → [1,0,0,0] = <span class="num">1000</span>  (highest)
+  #header             → [0,1,0,0] = <span class="num">100</span>
+  .sign-req           → [0,0,1,0] = <span class="num">10</span>
+  button              → [0,0,0,1] = <span class="num">1</span>
+  button.sign-req     → [0,0,1,1] = <span class="num">11</span>
+  #main .sign-req     → [0,1,1,0] = <span class="num">110</span>
+
+<span class="cm">CRITICAL:</span> CSS is <span class="kw">render-blocking</span>.
+The browser will NOT paint a single pixel until ALL CSS is parsed.
+This is why CSS goes in &lt;head&gt; — to start downloading ASAP.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Style Calculation — Resolving Every Element's Styles</h3>
+  </div>
+  <div class="block-body"><pre>
+For <span class="kw">EVERY</span> DOM element, the engine resolves its final computed styles:
+
+<span class="cm">Step 1:</span> Collect all matching CSS rules (walk every stylesheet)
+<span class="cm">Step 2:</span> Sort by specificity + source order  
+<span class="cm">Step 3:</span> Apply the cascade:
+         user-agent defaults → author styles → inline styles → !important
+<span class="cm">Step 4:</span> Resolve inheritance:
+         'color' inherits from parent ✓
+         'padding' does NOT inherit ✗
+         'font-size' inherits ✓
+<span class="cm">Step 5:</span> Resolve relative values:
+         2em   → 32px (if parent font-size is 16px)
+         50%   → 480px (if parent width is 960px)
+         auto  → computed by layout algorithm
+<span class="cm">Step 6:</span> Store as ComputedStyle object attached to the Element node
+
+<span class="cm">Scale:</span>
+  1000 elements × 200+ CSS properties = <span class="num">200,000+ values</span> to resolve.
+
+<span class="cm">Optimization:</span> Chrome uses "style sharing" — identical sibling elements
+  (same tag, same classes, same attributes) share one ComputedStyle object.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Layout (Reflow) — Computing Exact Geometry</h3>
+  </div>
+  <div class="block-body"><pre>
+Layout calculates the <span class="kw">exact x, y, width, height</span> of every box.
+
+The algorithm walks the render tree <span class="kw">top-down</span>:
+
+<span class="cm">1.</span> Start at &lt;html&gt; — width = viewport width (e.g., <span class="num">1920px</span>)
+
+<span class="cm">2.</span> Each block element gets a box:
+     &lt;table&gt; width: 100% of parent = <span class="num">1920px</span>
+       &lt;tr&gt; width: <span class="num">1920px</span>, y: offset from table top
+         &lt;td&gt; width: 1920/5 = <span class="num">384px</span> (equal columns)
+           &lt;button class="sign-req"&gt;
+             text "서명요청" → <span class="fn">measure text</span>: <span class="num">72px</span> wide, <span class="num">20px</span> tall
+             + padding: 8px top/bottom, 16px left/right
+             = button box: <span class="num">104px × 36px</span>
+             x: centered in cell, y: centered in cell
+
+<span class="cm">Why layout is EXPENSIVE:</span>
+  Changing one element can cascade through the entire tree:
+  
+  Change width of &lt;td&gt; → all sibling &lt;td&gt; widths change
+                       → all content inside those cells reflows
+                       → table height changes
+                       → everything below the table shifts down
+
+  This is why reading offsetWidth/scrollTop inside a loop
+  that also modifies the DOM is the <span class="kw">#1 performance killer</span>:
+  
+  <span class="cm">// TERRIBLE — forces layout on every iteration</span>
+  <span class="kw">for</span> (let i = 0; i < elements.length; i++) {
+    elements[i].style.width = container.<span class="fn">offsetWidth</span> + 'px';  <span class="cm">// forces layout!</span>
+  }
+  
+  <span class="cm">// GOOD — read once, write in batch</span>
+  const w = container.<span class="fn">offsetWidth</span>;
+  <span class="kw">for</span> (let i = 0; i < elements.length; i++) {
+    elements[i].style.width = w + 'px';
+  }
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Paint — Generating Draw Commands</h3>
+  </div>
+  <div class="block-body"><pre>
+Paint converts the laid-out boxes into a <span class="kw">list of draw commands</span>:
+
+<span class="cm">For the [서명요청] button:</span>
+  1. <span class="fn">DrawRect</span>(x:<span class="num">500</span>, y:<span class="num">200</span>, w:<span class="num">104</span>, h:<span class="num">36</span>, color:<span class="str">#2563eb</span>, radius:<span class="num">4px</span>)
+  2. <span class="fn">DrawText</span>(x:<span class="num">516</span>, y:<span class="num">224</span>, text:<span class="str">"서명요청"</span>, font:<span class="str">14px Pretendard</span>, color:<span class="str">#fff</span>)
+  3. <span class="fn">DrawBorder</span>(x:<span class="num">500</span>, y:<span class="num">200</span>, w:<span class="num">104</span>, h:<span class="num">36</span>, color:<span class="str">#1d4ed8</span>, width:<span class="num">1px</span>)
+
+<span class="cm">Paint Layers:</span>
+  Elements get their own GPU layer if they have:
+    • <span class="kw">transform</span> or <span class="kw">opacity</span> (GPU-accelerated)
+    • <span class="kw">position: fixed</span>
+    • <span class="kw">will-change: transform</span>
+    • Overflow scrolling regions
+    • &lt;video&gt;, &lt;canvas&gt; elements
+
+  Own layer = can be updated independently without repainting other layers.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Composite — GPU Assembles the Final Frame</h3>
+  </div>
+  <div class="block-body"><pre>
+Each paint layer is <span class="kw">rasterized into a bitmap</span> (pixels).
+
+The <span class="fn">compositor thread</span> (separate from the main thread!) then:
+  1. Takes all layer bitmaps
+  2. Applies transforms (translate, scale, rotate)
+     → Just matrix math on the GPU — extremely fast
+  3. Composites layers in z-order
+  4. Outputs final frame to the display buffer
+
+<span class="cm">This is why CSS transforms are so fast for animations:</span>
+
+  <span class="kw">Layout change</span> (width, height, top, left):
+    Layout → Paint → Composite  ← <span class="num">SLOWEST</span>
+
+  <span class="kw">Paint change</span> (color, background, box-shadow):
+    Paint → Composite            ← <span class="num">MEDIUM</span>
+
+  <span class="kw">Composite-only</span> (transform, opacity):
+    Composite                    ← <span class="num">FASTEST</span> (GPU only, main thread untouched)
+
+<span class="cm">This is why:</span>
+  ✗ Animating <span class="str">left: 0 → left: 100px</span>  triggers layout every frame
+  ✓ Animating <span class="str">transform: translateX(100px)</span>  only composites
+  
+  Same visual result, 10x better performance.
+</pre></div>
+</div>
+
+</section>
+
+<!-- ============ JS EXECUTION ============ -->
+<section class="section" id="js">
+<div class="section-num">SECTION 06</div>
+<h2>JavaScript Execution — Your Global Variables</h2>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>V8 Compilation Pipeline (Chrome)</h3>
+  </div>
+  <div class="block-body"><pre>
+When the parser hits your inline &lt;script&gt;, it hands the source code to V8.
+
+<span class="cm">V8's compilation tiers:</span>
+
+  Source code: <span class="str">"wpSafetyInspection = { workPermitId: 10, ... }"</span>
+       │
+       ▼
+  <span class="kw">Lexer</span>: Tokenizes into JS tokens
+       [IDENTIFIER:wpSafetyInspection] [=] [{] [IDENTIFIER:workPermitId] [:]...
+       │
+       ▼
+  <span class="kw">Parser</span>: Builds AST (Abstract Syntax Tree)
+       AssignmentExpression
+       ├── left: Identifier("wpSafetyInspection")
+       └── right: ObjectExpression
+            └── Property(key:"workPermitId", value:NumericLiteral(10))
+       │
+       ▼
+  <span class="kw">Ignition</span> (Interpreter): Compiles AST → bytecode
+       Fast compilation, slower execution.
+       Good for code that runs once (like your inline assignment).
+       │
+       ▼
+  <span class="kw">Sparkplug</span> (Baseline Compiler): Bytecode → basic machine code
+       Minimal optimization, but runs faster than bytecode.
+       │
+       ▼ (only if function is "hot" — called many times)
+  <span class="kw">TurboFan</span> (Optimizing Compiler): → highly optimized machine code
+       Speculative optimizations based on observed types.
+       De-optimizes if assumptions are violated.
+
+<span class="cm">For your simple inline assignment:</span>
+  Stays at Ignition/Sparkplug level — not worth optimizing.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>How Your Global Variables Are Stored in Memory</h3>
+  </div>
+  <div class="block-body"><pre>
+<span class="cm">Execution of: var wpSafetyInspection = { workPermitId: 10, inspectorList: [...] }</span>
+
+<span class="kw">1. Hidden Classes (Shapes)</span>
+  V8 uses "Hidden Classes" (called Maps/Shapes) to optimize property access.
+  
+  As properties are added, a chain of shapes is created:
+    Map0: {}
+    Map1: { workPermitId } → offset 0
+    Map2: { workPermitId, inspectorList } → offset 0, offset 1
+  
+  Objects with the same shape share the same hidden class.
+  Property lookup becomes an <span class="kw">O(1) offset read</span> instead of a hash lookup.
+
+<span class="kw">2. Value Storage</span>
+  workPermitId: <span class="num">10</span>
+    → Stored as <span class="fn">Smi</span> (Small Integer): tagged pointer, no heap allocation.
+    → The value 10 is encoded directly in the pointer itself:
+      pointer = (10 << 1) | 0 = 20   (bit 0 = 0 means Smi)
+    → Reading it: value = pointer >> 1 = 10   <span class="kw">O(1)</span>, no memory dereference!
+
+  inspectorList: [{id: 2261, name: "고김메이B", ...}]
+    → Array object on heap (JSArray)
+    → backing store: FixedArray of pointers to inspector objects
+    → Each inspector: separate JSObject on heap with its own hidden class
+    → name string "고김메이B": stored as <span class="fn">SeqTwoByteString</span> (UTF-16) on heap
+
+<span class="kw">3. Global Scope Attachment</span>
+  wpSafetyInspection is attached to the <span class="fn">window</span> object
+  (which is the global scope in browsers).
+  
+  window itself is a JSGlobalObject with a GlobalDictionary 
+  for dynamically added properties → hash map lookup <span class="kw">O(1)</span>.
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Event Lifecycle: DOMContentLoaded vs load</h3>
+  </div>
+  <div class="block-body"><pre>
+<span class="kw">DOMContentLoaded</span> fires when:
+  ✅ HTML fully parsed
+  ✅ All synchronous &amp; deferred scripts executed
+  ✅ DOM tree complete in memory
+  ❌ Images NOT yet loaded
+  ❌ Stylesheets may still be loading (but CSSOM may be done)
+
+<span class="kw">window.load</span> fires when:
+  ✅ Everything above PLUS
+  ✅ All images, stylesheets, iframes, subresources loaded
+
+<span class="cm">Your button handler is typically attached on DOMContentLoaded:</span>
+
+document.<span class="fn">addEventListener</span>(<span class="str">'DOMContentLoaded'</span>, <span class="kw">function</span>() {
+  document.<span class="fn">querySelector</span>('.sign-req-btn').<span class="fn">addEventListener</span>(<span class="str">'click'</span>, <span class="kw">function</span>() {
+    <span class="cm">// wpSafetyInspection is ALREADY available</span>
+    <span class="cm">// (set by inline script which ran before DOMContentLoaded)</span>
+    <span class="kw">var</span> inspector = wpSafetyInspection.inspectorList[<span class="num">0</span>];
+    
+    <span class="fn">fetch</span>(contextPath + <span class="str">'/api/safety-inspection/sign'</span>, {
+      method: <span class="str">'POST'</span>,
+      headers: {
+        <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>,
+        [csrf.headerName]: csrf.token
+      },
+      body: JSON.<span class="fn">stringify</span>({ inspectorId: inspector.id })
+    });
+  });
+});
+</pre></div>
+</div>
+
+<div class="block open">
+  <div class="block-header" onclick="toggle(this)">
+    <span class="arrow">▶</span>
+    <h3>Complete Timeline — Your Page Load, End to End</h3>
+  </div>
+  <div class="block-body"><pre>
+<span class="num">  0ms</span>     DNS lookup (cache hit: ~0ms, full recursive: ~50-200ms)
+<span class="num"> +1ms</span>     TCP 3-way handshake (1.5 RTT ≈ 30ms on 20ms latency)
+<span class="num">+31ms</span>     TLS 1.3 handshake (1 RTT ≈ 20ms)
+<span class="num">+51ms</span>     HTTP GET / sent over encrypted channel
+<span class="num">+71ms</span>     First byte received (TTFB: ~20ms server processing)
+<span class="num">+72ms</span>     HTML parsing begins (bytes → chars → tokens → DOM)
+<span class="num">+73ms</span>     &lt;head&gt; parsed → CSS &lt;link&gt; download starts (render-blocking)
+<span class="num">+75ms</span>     Inline &lt;script&gt; hit → <span class="kw">parser blocks</span>
+            V8 executes: <span class="str">wpSafetyInspection = {...}</span>
+            V8 executes: <span class="str">contextPath = "/your-app"</span>
+            V8 executes: <span class="str">csrf = {headerName:..., token:...}</span>
+<span class="num">+76ms</span>     Parser resumes → &lt;body&gt; parsing continues
+<span class="num">+90ms</span>     CSS downloaded → CSSOM constructed
+<span class="num">+92ms</span>     Render tree built (DOM + CSSOM merged)
+<span class="num">+94ms</span>     Style calculation complete (every element's computed styles)
+<span class="num">+95ms</span>     DOM complete → <span class="kw">DOMContentLoaded</span> fires
+<span class="num">+96ms</span>     Event handlers attached to [서명요청] button
+<span class="num">+97ms</span>     Layout (reflow) — compute all box positions
+<span class="num">+99ms</span>     Paint — generate draw commands for each layer
+<span class="num">+100ms</span>    Composite — GPU assembles final frame
+<span class="num">+100ms</span>    <span class="str">First Contentful Paint (FCP)</span> — user sees the table!
+<span class="num">+200ms</span>    All images/fonts loaded → <span class="kw">window.load</span> fires
+
+<span class="num">+∞</span>        User clicks [서명요청]
+            → JS reads wpSafetyInspection from window scope
+            → <span class="fn">fetch()</span> POST with CSRF token
+            → Server processes signature request
+            → Response updates UI
+
+<span class="cm">Total time to interactive: ~100-200ms on a fast connection.</span>
+</pre>
+
+<div class="highlight-box">
+  The pattern of setting global variables in inline &lt;script&gt; tags is efficient for initial paint: the data is available synchronously without an extra API call. Trade-off: HTML responses can't be cached independently from the data. An SPA approach (empty shell + fetch) is more cacheable but adds a waterfall: HTML → JS → API → render.
+</div>
+</div>
+</div>
+
+</section>
+
+</main>
+
+<footer>
+  DNS → TCP → TLS → HTTP → PARSE → STYLE → LAYOUT → PAINT → COMPOSITE → INTERACTIVE
+</footer>
+
+<script>
+function toggle(header) {
+  header.closest('.block').classList.toggle('open');
+}
+
+// Sticky nav active state
+const sections = document.querySelectorAll('.section');
+const navLinks = document.querySelectorAll('nav a');
+
+const observer = new IntersectionObserver(entries => {
+  entries.forEach(entry => {
+    if (entry.isIntersecting) {
+      navLinks.forEach(l => l.classList.remove('active'));
+      const link = document.querySelector(`nav a[href="#${entry.target.id}"]`);
+      if (link) link.classList.add('active');
+    }
+  });
+}, { rootMargin: '-20% 0px -75% 0px' });
+
+sections.forEach(s => observer.observe(s));
+</script>
+
+</body>
+</html>
